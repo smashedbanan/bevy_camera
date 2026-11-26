@@ -636,18 +636,30 @@ pub fn update_frusta(
 }
 
 fn visibility_propagate_system(
+    mut changed_entities: Local<Parallel<Vec<Entity>>>,
     changed: Query<
-        (Entity, &Visibility, Option<&ChildOf>, Option<&Children>),
+        Entity,
         (
             With<InheritedVisibility>,
             Or<(Changed<Visibility>, Changed<ChildOf>)>,
         ),
     >,
+    nodes: Query<(&Visibility, Option<&ChildOf>, Option<&Children>)>,
     mut visibility_query: Query<(&Visibility, &mut InheritedVisibility)>,
     children_query: Query<&Children, (With<Visibility>, With<InheritedVisibility>)>,
     mut removed_child_of: RemovedComponents<ChildOf>,
 ) {
-    for (entity, visibility, child_of, children) in &changed {
+    // emm: the change scan reads every entity's ticks, so it runs on every thread; the few entities
+    // it finds propagate on this one. The result is the same in any order: an entity read before
+    // its changed parent is set again when the parent's visibility changes, and Bevy's own query
+    // order is arbitrary too.
+    changed
+        .par_iter()
+        .for_each(|entity| changed_entities.borrow_local_mut().push(entity));
+    for entity in changed_entities.drain() {
+        let (visibility, child_of, children) = nodes
+            .get(entity)
+            .expect("the scan found the entity with these components");
         let is_visible = match visibility {
             Visibility::Visible => true,
             Visibility::Hidden => false,
@@ -1185,6 +1197,58 @@ mod test {
         );
         assert!(is_visible(root2), "an inheriting root is visible");
         assert!(!is_visible(root3), "a hidden root is hidden");
+    }
+
+    #[test]
+    fn visibility_propagation_on_every_thread() {
+        // emm: chains enough that the change scan's `par_iter` takes batches across the compute
+        // pool (with `bevy_ecs/multi_threaded`), with parents and children changed in one run.
+        let mut app = App::new();
+        app.add_plugins(TaskPoolPlugin::default())
+            .add_systems(Update, visibility_propagate_system);
+        let chains: Vec<[Entity; 3]> = (0..10_000)
+            .map(|i| {
+                let world = app.world_mut();
+                let leaf = world.spawn(Visibility::Inherited).id();
+                let middle = if i % 2 == 0 {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                };
+                let middle = world.spawn(middle).add_children(&[leaf]).id();
+                let root = world
+                    .spawn(Visibility::Visible)
+                    .add_children(&[middle])
+                    .id();
+                [root, middle, leaf]
+            })
+            .collect();
+        let check = |app: &mut App, root: bool, even_middle: bool| {
+            let mut q = app.world_mut().query::<&InheritedVisibility>();
+            for (i, &[r, m, l]) in chains.iter().enumerate() {
+                let middle = root && (i % 2 == 1 || even_middle);
+                assert_eq!(q.get(app.world(), r).unwrap().get(), root, "root {i}");
+                assert_eq!(q.get(app.world(), m).unwrap().get(), middle, "middle {i}");
+                assert_eq!(q.get(app.world(), l).unwrap().get(), middle, "leaf {i}");
+            }
+        };
+        app.update();
+        check(&mut app, true, false);
+
+        // Every root hidden and every hidden middle inheriting, in one run: a leaf takes both.
+        for &[r, m, _] in &chains {
+            app.world_mut().entity_mut(r).insert(Visibility::Hidden);
+            app.world_mut().entity_mut(m).insert(Visibility::Inherited);
+        }
+        app.update();
+        check(&mut app, false, true);
+
+        // The roots alone shown again: the change reaches every leaf through its middle.
+        for &[r, _, _] in &chains {
+            app.world_mut().entity_mut(r).insert(Visibility::Visible);
+        }
+        app.update();
+        check(&mut app, true, true);
     }
 
     #[test]
