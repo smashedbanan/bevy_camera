@@ -110,7 +110,14 @@ default-features = false
 version = "30"
 default-features = false
 
+[dev-dependencies.bevy_ecs]
+version = "0.20.1"
+features = ["multi_threaded"]
+
 [dev-dependencies.bevy_scene]
+version = "0.20.1"
+
+[dev-dependencies.bevy_tasks]
 version = "0.20.1"
 
 [lints.clippy]

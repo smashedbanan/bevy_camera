@@ -637,9 +637,12 @@ pub fn update_frusta(
 
 fn visibility_propagate_system(
     mut changed_entities: Local<Parallel<Vec<Entity>>>,
+    // emm: `With<Visibility>` stands in for upstream's `&Visibility`: `Or` alone also matches an
+    // entity that kept `InheritedVisibility` without `Visibility`, which `nodes` can't fetch.
     changed: Query<
         Entity,
         (
+            With<Visibility>,
             With<InheritedVisibility>,
             Or<(Changed<Visibility>, Changed<ChildOf>)>,
         ),
@@ -652,11 +655,15 @@ fn visibility_propagate_system(
     // emm: the change scan reads every entity's ticks, so it runs on every thread; the few entities
     // it finds propagate on this one. The result is the same in any order: an entity read before
     // its changed parent is set again when the parent's visibility changes, and Bevy's own query
-    // order is arbitrary too.
-    changed
-        .par_iter()
-        .for_each(|entity| changed_entities.borrow_local_mut().push(entity));
-    for entity in changed_entities.drain() {
+    // order is arbitrary too. The queues are drained in place, so they keep their capacity.
+    changed.par_iter().for_each_init(
+        || changed_entities.borrow_local_mut(),
+        |queue, entity| queue.push(entity),
+    );
+    for entity in changed_entities
+        .iter_mut()
+        .flat_map(|queue| queue.drain(..))
+    {
         let (visibility, child_of, children) = nodes
             .get(entity)
             .expect("the scan found the entity with these components");
@@ -1202,10 +1209,24 @@ mod test {
     #[test]
     fn visibility_propagation_on_every_thread() {
         // emm: chains enough that the change scan's `par_iter` takes batches across the compute
-        // pool (with `bevy_ecs/multi_threaded`), with parents and children changed in one run.
+        // pool (the dev-dependency turns on `bevy_ecs/multi_threaded`), with parents and children
+        // changed in one run. It asks for 3 compute threads even on a machine with fewer cores.
+        use bevy_app::TaskPoolThreadAssignmentPolicy;
         let mut app = App::new();
-        app.add_plugins(TaskPoolPlugin::default())
-            .add_systems(Update, visibility_propagate_system);
+        app.add_plugins(TaskPoolPlugin {
+            task_pool_options: TaskPoolOptions {
+                compute: TaskPoolThreadAssignmentPolicy {
+                    min_threads: 3,
+                    ..TaskPoolOptions::default().compute
+                },
+                ..Default::default()
+            },
+        })
+        .add_systems(Update, visibility_propagate_system);
+        // The pool is global, so a test that ran first may have made it with the machine's cores;
+        // on one thread the scan fills one queue and this test passes with nothing to test.
+        let threads = bevy_tasks::ComputeTaskPool::get().thread_num();
+        assert!(threads >= 2, "{threads} compute threads: run it alone");
         let chains: Vec<[Entity; 3]> = (0..10_000)
             .map(|i| {
                 let world = app.world_mut();
@@ -1249,6 +1270,31 @@ mod test {
         }
         app.update();
         check(&mut app, true, true);
+    }
+
+    #[test]
+    fn visibility_propagation_skips_entities_without_visibility() {
+        // emm: `InheritedVisibility` with no `Visibility`, spawned so or left by a removed
+        // `Visibility`, is skipped when its `ChildOf` changes, as upstream skips it.
+        let mut app = App::new();
+        app.add_systems(Update, visibility_propagate_system);
+        let parent = app.world_mut().spawn(Visibility::Visible).id();
+        let spawned = app
+            .world_mut()
+            .spawn((InheritedVisibility::HIDDEN, ChildOf(parent)))
+            .id();
+        let removed = app.world_mut().spawn(Visibility::Hidden).id();
+        app.update();
+
+        app.world_mut()
+            .entity_mut(removed)
+            .remove::<Visibility>()
+            .insert(ChildOf(parent));
+        app.update();
+
+        let is_visible = |e: Entity| app.world().get::<InheritedVisibility>(e).unwrap().get();
+        assert!(!is_visible(spawned), "spawned without Visibility");
+        assert!(!is_visible(removed), "Visibility removed");
     }
 
     #[test]

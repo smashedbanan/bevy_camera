@@ -16,8 +16,12 @@ each marked `emm:` in the source. Licensed as upstream: MIT or Apache-2.0 (`LICE
   frame, and on a map of 557,000 such entities that scan alone took 1.1 ms on one thread, on the
   main world's critical path; now 0.17 ms. The result is the same in any order: an entity read
   before its changed parent is set again when the parent's visibility changes, and the query's
-  own order was arbitrary too. `visibility_propagation_on_every_thread` checks it with the pool
-  running (`cargo test --lib --features bevy_ecs/multi_threaded visibility_propagation_on_every_thread`;
-  the crate's own tests leave `multi_threaded` off, where `par_iter` runs on one thread).
-  [ExtractMeMaybe#919](https://github.com/smashedbanan/ExtractMeMaybe/issues/919) has the
+  own order was arbitrary too. `visibility_propagation_on_every_thread` checks it on the compute
+  pool (`cargo test --lib`: a `bevy_ecs` dev-dependency turns on `multi_threaded`, without which
+  `par_iter` runs on one thread). It asks for 3 compute threads, and fails if the pool, which an
+  earlier test may have made, has fewer than 2.
+  `visibility_propagation_skips_entities_without_visibility` checks that the scan, which fetches
+  only `Entity`, still skips entities with `InheritedVisibility` but no `Visibility`, as
+  upstream's `&Visibility` did.
+  [ExtractMeMaybe#1137](https://github.com/smashedbanan/ExtractMeMaybe/pull/1137) has the
   measurements.
