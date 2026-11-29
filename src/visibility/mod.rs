@@ -787,7 +787,10 @@ pub fn check_visibility_cpu_culling(
             Has<NoFrustumCulling>,
             Has<VisibilityRange>,
         ),
-        Without<NoCpuCulling>,
+        // emm: only entities with a `VisibilityClass`, the renderables a view lists. Upstream
+        // scans every `ViewVisibility` entity once per view, for AABB gizmos on entities without
+        // one; on a map most such entities are nodes that draw nothing. They stay hidden.
+        (Without<NoCpuCulling>, With<VisibilityClass>),
     >,
     visible_entity_ranges: Option<Res<VisibleEntityRanges>>,
 ) {
@@ -1418,6 +1421,41 @@ mod test {
         let entity_clone_visibility_class =
             world.entity(entity_clone).get::<VisibilityClass>().unwrap();
         assert_eq!(entity_clone_visibility_class.len(), 1);
+    }
+
+    #[test]
+    fn check_visibility_skips_entities_without_visibility_class() {
+        // emm: an entity with no `VisibilityClass` is left hidden; one with a class is listed.
+        use bevy_transform::components::Transform;
+        let mut app = App::new();
+        app.add_plugins((
+            TaskPoolPlugin::default(),
+            bevy_asset::AssetPlugin::default(),
+            bevy_mesh::MeshPlugin,
+            bevy_transform::TransformPlugin,
+            VisibilityPlugin,
+        ));
+        let camera = app.world_mut().spawn(Camera::default()).id();
+        let classed = (app.world_mut())
+            .spawn((
+                Transform::default(),
+                Visibility::default(),
+                TestVisibilityClassHook,
+            ))
+            .id();
+        let classless = (app.world_mut())
+            .spawn((Transform::default(), Visibility::default()))
+            .id();
+        app.update();
+
+        let seen = |e: Entity| app.world().get::<ViewVisibility>(e).unwrap().get();
+        assert!(seen(classed), "with a class");
+        assert!(!seen(classless), "without a class");
+        let listed = app.world().get::<VisibleEntities>(camera).unwrap();
+        assert_eq!(
+            listed.get(TypeId::of::<TestVisibilityClassHook>()),
+            &[classed]
+        );
     }
 
     #[test]
