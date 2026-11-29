@@ -33,7 +33,8 @@ each marked `emm:` in the source. Licensed as upstream: MIT or Apache-2.0 (`LICE
   commit). Entities without a class stay hidden:
   `reset_view_visibility` and `mark_newly_hidden_entities_invisible` still reach them, so one
   marked visible by hand still goes through upstream's lifecycle (`view_visibility_lifecycle`).
-  `check_visibility_skips_entities_without_visibility_class` checks it.
   Those two still visit every `ViewVisibility` entity, 0.4 ms a frame together on Streets.
+  `check_visibility_skips_entities_without_visibility_class` checks that an entity without a
+  class stays hidden and one with a class is listed.
   `check_visibility_gpu_culling` is unchanged: it reads only changed `NoCpuCulling` entities, and
   still marks one visible without a class, as upstream does.
