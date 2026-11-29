@@ -29,7 +29,11 @@ each marked `emm:` in the source. Licensed as upstream: MIT or Apache-2.0 (`LICE
   a view's `VisibleEntities` lists. Upstream scans every `ViewVisibility` entity once per view
   so that AABB gizmos show on entities without a class; on a map most of them are nodes that
   draw nothing (632,000 of 1.03 million on Streets of Tarkov), and the scan took 2.0 ms of the
-  main world's critical path there, now 1.2 ms. Entities without a class stay hidden:
+  main world's critical path there, now 1.2 ms (both measured on builds that differ only in this
+  commit). Entities without a class stay hidden:
   `reset_view_visibility` and `mark_newly_hidden_entities_invisible` still reach them, so one
   marked visible by hand still goes through upstream's lifecycle (`view_visibility_lifecycle`).
   `check_visibility_skips_entities_without_visibility_class` checks it.
+  Those two still visit every `ViewVisibility` entity, 0.4 ms a frame together on Streets.
+  `check_visibility_gpu_culling` is unchanged: it reads only changed `NoCpuCulling` entities, and
+  still marks one visible without a class, as upstream does.

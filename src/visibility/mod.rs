@@ -762,6 +762,9 @@ fn reset_view_visibility(mut reset_query: Query<&mut ViewVisibility, Without<NoC
 /// frame, it updates the [`ViewVisibility`] of all entities, and for each view
 /// also compute the [`VisibleEntities`] for that view.
 ///
+/// emm: only entities with a [`VisibilityClass`]. Those without one are never
+/// set visible here, so they stay hidden.
+///
 /// To ensure that an entity is checked for visibility, make sure that it has a
 /// [`VisibilityClass`] component and that that component is nonempty.
 pub fn check_visibility_cpu_culling(
@@ -867,10 +870,8 @@ pub fn check_visibility_cpu_culling(
 
                 view_visibility.set_visible();
 
-                // The visibility class may be None here because AABB gizmos can be enabled via
-                // config without a renderable component being added to the entity. This workaround
-                // allows view visibility to be set for entities without a renderable component, but
-                // still need to render gizmos.
+                // emm: always `Some`, as the query requires a `VisibilityClass`; upstream's
+                // `Option` is kept so the diff stays one filter.
                 if let Some(visibility_class) = visibility_class {
                     // Add the entity to the queue for all visibility classes the entity is in.
                     for visibility_class_id in visibility_class.iter() {
